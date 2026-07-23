@@ -1,0 +1,6 @@
+apiVersion: v2
+name: platform-lab-service
+description: A Helm chart that deploys the sample service with probes, autoscaling, an ingress, and Prometheus scraping.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
