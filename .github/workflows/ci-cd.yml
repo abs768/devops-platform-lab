@@ -60,17 +60,37 @@ jobs:
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}
 
-  # 3. Deploy step (documented; runs against a self-hosted runner with cluster
-  #    access, or a real EKS cluster once configured).
+  # 3. Deploy to a real, ephemeral Kubernetes cluster: spin up kind, load the
+  #    image, install the release with Helm, and smoke-test it end to end.
   deploy:
-    needs: build-and-push
+    needs: validate
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Render the release (dry run in CI; real apply on a cluster runner)
+
+      - name: Create an ephemeral kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: platform-lab
+
+      - name: Build and load the image into the cluster
+        run: |
+          docker build -t platform-lab-service:ci app
+          kind load docker-image platform-lab-service:ci --name platform-lab
+
+      - name: Deploy the release with Helm
         uses: azure/setup-helm@v4
       - run: |
           helm upgrade --install platform-lab helm/app \
-            --set image.tag=${{ github.sha }} \
-            --dry-run
+            --set image.repository=platform-lab-service \
+            --set image.tag=ci \
+            --set image.pullPolicy=IfNotPresent \
+            --set metrics.enabled=false \
+            --wait --timeout 120s
+
+      - name: Smoke test the running service
+        run: |
+          kubectl rollout status deploy/platform-lab-service --timeout=90s
+          kubectl run smoke --image=curlimages/curl:8.9.1 --restart=Never --rm -i \
+            --command -- curl -sf http://platform-lab-service/healthz
